@@ -9,6 +9,7 @@ import re
 import threading
 import sqlite3
 import time
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -44,6 +45,10 @@ LOG = logging.getLogger("wt_news_bot")
 
 
 class BotError(RuntimeError):
+    pass
+
+
+class GroupDeliveryDisabled(BotError):
     pass
 
 
@@ -289,12 +294,15 @@ class QQClient:
             return self.result(response)
 
     def post_group_message(self, group: str, payload: dict, *,
-                           reply_to: str | None = None, sequence: int = 1) -> str:
+                           reply_to: str | None = None, sequence: int = 1,
+                           can_send: Callable[[], bool] | None = None) -> str:
         if reply_to is not None:
             payload = {**payload, "msg_id": reply_to, "msg_seq": sequence}
         delay = self.last_message_at + QQ_SEND_INTERVAL - time.monotonic()
         if delay > 0:
             time.sleep(delay)
+        if can_send is not None and not can_send():
+            raise GroupDeliveryDisabled("群推送已关闭")
         self.last_message_at = time.monotonic()
         data = self.request(
             "POST", f"/v2/groups/{quote(group, safe='')}/messages",
@@ -304,20 +312,26 @@ class QQClient:
             raise BotError("QQ 未返回消息 ID，无法确认是否发送成功")
         return data["id"]
 
-    def send(self, group: str, message: str, *, reply_to: str | None = None) -> str:
-        return self.post_group_message(group, {"msg_type": 0, "content": message}, reply_to=reply_to)
+    def send(self, group: str, message: str, *, reply_to: str | None = None,
+             can_send: Callable[[], bool] | None = None) -> str:
+        return self.post_group_message(
+            group, {"msg_type": 0, "content": message}, reply_to=reply_to, can_send=can_send,
+        )
 
-    def send_article(self, group: str, message: str, article: Article, *, reply_to: str | None = None) -> str:
+    def send_article(self, group: str, message: str, article: Article, *, reply_to: str | None = None,
+                     can_send: Callable[[], bool] | None = None) -> str:
         message = format_article_message(article, message)
         try:
-            return self.send(group, f"{message}\n原文 {article.url}", reply_to=reply_to)
+            return self.send(group, f"{message}\n原文 {article.url}", reply_to=reply_to, can_send=can_send)
         except QQError as error:
             if error.code not in (304003, 40054010):
                 raise
             LOG.warning("QQ 拒绝新闻 %d 的链接，改用原标题和新闻编号", article.article_id)
-            return self.send(group, f"{message}\n官网中文新闻 #{article.article_id}", reply_to=reply_to)
+            return self.send(group, f"{message}\n官网中文新闻 #{article.article_id}",
+                             reply_to=reply_to, can_send=can_send)
 
-    def send_image(self, group: str, url: str, *, reply_to: str | None = None, sequence: int = 1) -> str:
+    def send_image(self, group: str, url: str, *, reply_to: str | None = None, sequence: int = 1,
+                   can_send: Callable[[], bool] | None = None) -> str:
         data = self.request(
             "POST", f"/v2/groups/{quote(group, safe='')}/files",
             json={"file_type": 1, "url": url, "srv_send_msg": False},
@@ -326,7 +340,7 @@ class QQClient:
             raise BotError("QQ 未返回配图的 file_info")
         return self.post_group_message(
             group, {"msg_type": 7, "content": " ", "media": {"file_info": data["file_info"]}},
-            reply_to=reply_to, sequence=sequence,
+            reply_to=reply_to, sequence=sequence, can_send=can_send,
         )
 
 
@@ -341,7 +355,23 @@ def open_groups() -> sqlite3.Connection:
             PRIMARY KEY (app_id, group_openid)
         )
     """)
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS qq_group_auto_updates (
+            app_id TEXT NOT NULL,
+            group_openid TEXT NOT NULL,
+            enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+            PRIMARY KEY (app_id, group_openid)
+        )
+    """)
     return db
+
+
+def set_auto_update(groups: sqlite3.Connection, app_id: str, group: str, enabled: bool) -> None:
+    with groups:
+        groups.execute("""
+            INSERT INTO qq_group_auto_updates (app_id, group_openid, enabled) VALUES (?, ?, ?)
+            ON CONFLICT (app_id, group_openid) DO UPDATE SET enabled = excluded.enabled
+        """, (app_id, group, enabled))
 
 
 def remember_group(db: sqlite3.Connection, app_id: str, group: str, status: str | None) -> None:
@@ -391,8 +421,8 @@ def group_command(event: dict) -> tuple[str, str, str] | None:
     ):
         return None
     content = re.sub(r"^(?:\s*<@!?[\w-]+>)+", "", data.get("content") or "")
-    command = content.strip().casefold().removeprefix("/")
-    if command not in ("test", "news"):
+    command = " ".join(content.casefold().split()).removeprefix("/")
+    if command not in ("test", "news", "auto_update") and not command.startswith("auto_update "):
         return None
     group = data.get("group_openid")
     message_id = data.get("id")
@@ -401,7 +431,8 @@ def group_command(event: dict) -> tuple[str, str, str] | None:
     return command, group, message_id
 
 
-def dispatch_group_command(qq: QQClient, event: dict, pending_news: Queue[tuple[str, str]]) -> None:
+def dispatch_group_command(qq: QQClient, groups: sqlite3.Connection, event: dict,
+                           pending_news: Queue[tuple[str, str]]) -> None:
     command = group_command(event)
     if command is None:
         return
@@ -412,14 +443,28 @@ def dispatch_group_command(qq: QQClient, event: dict, pending_news: Queue[tuple[
         except Full:
             LOG.warning("news 请求较多，未接收群 %s 的新请求", group[-6:])
         return
+    if name == "test":
+        message = "✅ 战争雷霆新闻机器人在线，每小时检查一次官网中文新闻。"
+    elif name in ("auto_update true", "auto_update false"):
+        enabled = name == "auto_update true"
+        try:
+            set_auto_update(groups, qq.app_id, group, enabled)
+        except sqlite3.Error as error:
+            LOG.warning("无法保存群 %s 的自动推送设置 (%s)", group[-6:], error)
+            message = "暂时无法保存本群自动推送设置，请稍后重试。"
+        else:
+            message = "本群自动新闻推送已开启。" if enabled else "本群自动新闻推送已关闭。可用 news 查看最新新闻。"
+    else:
+        message = "用法：@机器人 auto_update true 开启本群自动推送，auto_update false 关闭。"
+
     try:
-        qq.send(group, "✅ 战争雷霆新闻机器人在线，每小时检查一次官网中文新闻。", reply_to=message_id)
+        qq.send(group, message, reply_to=message_id)
     except (BotError, requests.RequestException) as error:
         if isinstance(error, QQError) and error.code == QQ_DUPLICATE_REPLY:
             return
-        LOG.warning("群 %s 的 test 回复失败 (%s)", group[-6:], error)
+        LOG.warning("群 %s 的命令回复失败 (%s)", group[-6:], error)
     else:
-        LOG.info("已回复群 %s 的 test 指令", group[-6:])
+        LOG.info("已回复群 %s 的 %s 指令", group[-6:], name.split(maxsplit=1)[0])
 
 
 def news_replies(settings: dict, stop: threading.Event, pending: Queue[tuple[str, str]]) -> None:
@@ -564,7 +609,7 @@ def watch_groups(settings: dict, stop: threading.Event) -> None:
                             record_group_event(groups, qq.app_id, event)
                             if isinstance(event.get("s"), int):
                                 state["seq"] = event["s"]
-                            dispatch_group_command(qq, event, pending_news)
+                            dispatch_group_command(qq, groups, event, pending_news)
                         elif op == 1:
                             socket.send(json.dumps({"op": 1, "d": state.get("seq")}))
                         elif op in (7, 9):
@@ -656,14 +701,20 @@ def update_queue(db: sqlite3.Connection, source: str, destinations: list[str],
 
 
 def deliver_pending(db: sqlite3.Connection, groups: sqlite3.Connection, source: str,
-                    destination: str, group: str, qq: QQClient, settings: dict) -> bool:
+                    destination: str, group: str, qq: QQClient, settings: dict, *,
+                    automatic: bool = False) -> bool:
     rows = db.execute(
         """SELECT article_id, url, title, published, description FROM qq_news
            WHERE destination = ? AND state = 'pending' ORDER BY rowid LIMIT ?""",
         (destination, MAX_NOTICES),
     ).fetchall()
+    def can_send() -> bool:
+        return bool(active_groups(groups, qq.app_id, automatic=automatic, group=group))
+
     ok = True
     for row in rows:
+        if not can_send():
+            return ok
         article = Article(*row, pinned=False)
         try:
             with db:
@@ -704,17 +755,16 @@ def deliver_pending(db: sqlite3.Connection, groups: sqlite3.Connection, source: 
             ).fetchone()["state"]
             if state != "pending":
                 continue
-            roster_state = groups.execute(
-                "SELECT status FROM qq_groups WHERE app_id = ? AND group_openid = ?",
-                (qq.app_id, group),
-            ).fetchone()
-            if not roster_state or roster_state[0] != "active":
+            if not can_send():
                 return ok
             images = tuple(row["url"] for row in db.execute(
                 "SELECT url FROM qq_news_images WHERE destination = ? AND article_id = ? ORDER BY position",
                 (source, article.article_id),
             ))
-            message_id = qq.send_article(group, message, article)
+            try:
+                message_id = qq.send_article(group, message, article, can_send=can_send)
+            except GroupDeliveryDisabled:
+                return ok
             db.executemany(
                 """INSERT OR IGNORE INTO qq_news_images (destination, article_id, position, url)
                    VALUES (?, ?, ?, ?)""",
@@ -727,12 +777,17 @@ def deliver_pending(db: sqlite3.Connection, groups: sqlite3.Connection, source: 
             )
         LOG.info("已提交新闻 %d 到群 %s，消息 ID %s", article.article_id, group[-6:], message_id)
         if images:
-            ok = deliver_images(db, groups, destination, group, qq, article.article_id) and ok
+            ok = deliver_images(db, groups, destination, group, qq, article.article_id,
+                                automatic=automatic) and ok
     return ok
 
 
 def deliver_images(db: sqlite3.Connection, groups: sqlite3.Connection, destination: str,
-                   group: str, qq: QQClient, article_id: int | None = None) -> bool:
+                   group: str, qq: QQClient, article_id: int | None = None, *,
+                   automatic: bool = False) -> bool:
+    def can_send() -> bool:
+        return bool(active_groups(groups, qq.app_id, automatic=automatic, group=group))
+
     image_rows = db.execute(
         """SELECT article_id, position FROM qq_news_images
            WHERE destination = ? AND qq_message_id IS NULL AND (? IS NULL OR article_id = ?)
@@ -751,12 +806,12 @@ def deliver_images(db: sqlite3.Connection, groups: sqlite3.Connection, destinati
                 ).fetchone()
                 if current is None or current["qq_message_id"]:
                     continue
-                roster_state = groups.execute(
-                    "SELECT status FROM qq_groups WHERE app_id = ? AND group_openid = ?", (qq.app_id, group),
-                ).fetchone()
-                if not roster_state or roster_state[0] != "active":
+                if not can_send():
                     return True
-                message_id = qq.send_image(group, current["url"])
+                try:
+                    message_id = qq.send_image(group, current["url"], can_send=can_send)
+                except GroupDeliveryDisabled:
+                    return True
                 db.execute(
                     """UPDATE qq_news_images SET qq_message_id = ?
                        WHERE destination = ? AND article_id = ? AND position = ?""",
@@ -773,11 +828,18 @@ def deliver_images(db: sqlite3.Connection, groups: sqlite3.Connection, destinati
     return True
 
 
-def active_groups(groups: sqlite3.Connection, app_id: str) -> list[str]:
+def active_groups(groups: sqlite3.Connection, app_id: str, *,
+                  automatic: bool = False, group: str | None = None) -> list[str]:
     return [
         row[0] for row in groups.execute(
-            "SELECT group_openid FROM qq_groups WHERE app_id = ? AND status = 'active' ORDER BY group_openid",
-            (app_id,),
+            """SELECT g.group_openid
+               FROM qq_groups AS g
+               LEFT JOIN qq_group_auto_updates AS a USING (app_id, group_openid)
+               WHERE g.app_id = ? AND g.status = 'active'
+                 AND (? IS NULL OR g.group_openid = ?)
+                 AND (? = 0 OR a.enabled = 1)
+               ORDER BY g.group_openid""",
+            (app_id, group, group, automatic),
         )
     ]
 
@@ -785,20 +847,24 @@ def active_groups(groups: sqlite3.Connection, app_id: str) -> list[str]:
 def check_once(qq: QQClient, settings: dict, groups: sqlite3.Connection) -> bool:
     # The official Chinese site uses its own article IDs and publication order.
     source = f"{qq.app_id}:zh:@broadcast"
-    destinations = {group: f"{qq.app_id}:zh:{group}" for group in active_groups(groups, qq.app_id)}
+    destinations = {
+        group: f"{qq.app_id}:zh:{group}"
+        for group in active_groups(groups, qq.app_id, automatic=True)
+    }
     with closing(open_database()) as db:
         ok = True
         try:
             added = update_queue(db, source, list(destinations.values()), qq.session)
-            LOG.info("官网检查完成，发现 %d 篇新文章，当前有 %d 个推送群",
+            LOG.info("官网检查完成，发现 %d 篇新文章，当前有 %d 个自动推送群",
                      added, len(destinations))
         except (BotError, requests.RequestException) as error:
             ok = False
             LOG.error("检查官网失败，下次继续尝试 (%s)", error)
         for group, destination in destinations.items():
             try:
-                ok = deliver_images(db, groups, destination, group, qq) and ok
-                ok = deliver_pending(db, groups, source, destination, group, qq, settings) and ok
+                ok = deliver_images(db, groups, destination, group, qq, automatic=True) and ok
+                ok = deliver_pending(db, groups, source, destination, group, qq, settings,
+                                     automatic=True) and ok
             except (BotError, requests.RequestException) as error:
                 ok = False
                 if isinstance(error, QQError) and error.code in NOT_A_GROUP_MEMBER:
@@ -848,7 +914,9 @@ def main() -> int:
                 if legacy_group:
                     remember_group(groups, qq.app_id, legacy_group, None)
                 if args.list_groups:
-                    print(f"已发现 {len(active_groups(groups, qq.app_id))} 个可推送的 QQ 群")
+                    known_count = len(active_groups(groups, qq.app_id))
+                    auto_count = len(active_groups(groups, qq.app_id, automatic=True))
+                    print(f"已发现 {known_count} 个 QQ 群，其中 {auto_count} 个已开启自动推送")
                     return 0
                 if args.test_send:
                     targets = active_groups(groups, qq.app_id)

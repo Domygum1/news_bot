@@ -1,6 +1,6 @@
 # 战争雷霆 QQ 新闻机器人
 
-机器人在启动时检查官方简体中文新闻，之后每小时检查一次。有新文章时保留官网中文标题，用 OpenAI 概括官网中文正文，再发到已发现且允许主动通知的 QQ 群。摘要优先保留官方术语、活动时间、奖励、参与条件和更新要点。发布日期只显示日期。有时区的发布时间按美国东部时间换算，只有日期时保留官网日期。配图从官网封面和正文图库中选取，去重后最多三张。机器人先发摘要，再依次发 QQ 原生图片，便于手机和电脑客户端查看。失败的图片会单独重试。[战争雷霆官方中文新闻](https://warthunder.com/zh/news) · [QQ 富媒体消息文档](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/rich-media.html)
+机器人在启动时检查官方简体中文新闻，之后每小时检查一次。有新文章时保留官网中文标题，用 OpenAI 概括官网中文正文，再发到已开启本群自动推送且允许主动通知的 QQ 群。摘要优先保留官方术语、活动时间、奖励、参与条件和更新要点。发布日期只显示日期。有时区的发布时间按美国东部时间换算，只有日期时保留官网日期。配图从官网封面和正文图库中选取，去重后最多三张。机器人先发摘要，再依次发 QQ 原生图片，便于手机和电脑客户端查看。失败的图片会单独重试。[战争雷霆官方中文新闻](https://warthunder.com/zh/news) · [QQ 富媒体消息文档](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/rich-media.html)
 
 首次启动或从英文版切换到中文版时，会记录当前中文首页的文章，从之后的新文章开始推送。
 
@@ -32,14 +32,14 @@ python -m venv .venv
    }
    ```
 
-2. 双击 start.bat，或在 PowerShell 运行下面的命令，等窗口显示「QQ 群事件监听已连接」。机器人在启动窗口显示日志。关闭启动窗口或按 Ctrl+C 即可停止。之后把机器人添加到 QQ 群，并保持群内的主动消息通知开启。已经添加过的群，在机器人在线时 @ 它一次即可识别，或者移出后重新加入。QQ 通过进群、退群和群消息事件提供群标识。机器人只保存群 OpenID 和推送状态，并在重启后继续使用。[QQ 群事件文档](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/event-emit/payload.html)
+2. 双击 start.bat，或在 PowerShell 运行下面的命令，等窗口显示「QQ 群事件监听已连接」。机器人在启动窗口显示日志。关闭启动窗口或按 Ctrl+C 即可停止。之后把机器人添加到 QQ 群。每个群的自动推送默认关闭，已有群也需要手动开启一次。已经添加过的群，在机器人在线时 @ 它一次即可识别，或者移出后重新加入。QQ 通过进群、退群和群消息事件提供群标识。机器人只保存群 OpenID 和推送状态，并在重启后继续使用。[QQ 群事件文档](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/event-emit/payload.html)
 
    ```powershell
    Set-Location C:\Desktop\news_bot
    .\start.bat
    ```
 
-3. 在 QQ 群从 @ 列表选中机器人，再输入 test 或 /test。机器人在线时会直接回复。输入 news 或 /news 可获取官网最新的非置顶中文新闻，包括日期、摘要、原文链接和可用配图。群内主动推送权限由群管理员单独开启。在另一个 PowerShell 窗口可查询已发现的群数。`--test-send` 会向所有当前启用的群各发送一条测试消息。
+3. 在 QQ 群从 @ 列表选中机器人，再输入 test 或 /test。机器人在线时会直接回复。输入 news 或 /news 可获取官网最新的非置顶中文新闻，包括日期、摘要、原文链接和可用配图。发 auto_update true 开启本群自动推送，发 auto_update false 关闭，也支持带 / 的写法。设置保存在本地，重启后继续生效。news 和 test 随时可用。QQ群的主动发言权限仍需要群管理员开启。在另一个 PowerShell 窗口可查询已发现的群数及已开启自动推送的群数。`--test-send` 会向所有已登记且可发消息的群各发送一条手动测试消息。
 
    ```powershell
    Set-Location C:\Desktop\news_bot

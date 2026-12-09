@@ -1,7 +1,6 @@
 {
   "qq_app_id": "",
   "qq_client_secret": "",
-  "qq_group_openid": "",
   "openai_api_key": "",
   "openai_model": "gpt-5.4-mini"
 }

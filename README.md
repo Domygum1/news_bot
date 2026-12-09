@@ -1,6 +1,8 @@
 # 战争雷霆 QQ 新闻机器人
 
-机器人独立运行，启动时检查新闻，之后每小时检查一次。有新文章时读取正文，用 OpenAI 生成简体中文标题和摘要，再通过 QQ 官方接口发到指定群。摘要会优先保留活动时间、奖励、参与条件和更新要点。首次启动记住当前首页的文章，之后按文章 ID 去重。抓取失败或发送失败会在下一轮重试。[战争雷霆英文官网新闻](https://warthunder.com/en/news)
+机器人在启动时检查官方简体中文新闻，之后每小时检查一次。有新文章时保留官网中文标题，用 OpenAI 概括官网中文正文，再发到已发现且允许主动通知的 QQ 群。摘要优先保留官方术语、活动时间、奖励、参与条件和更新要点。发布日期只显示日期。有时区的发布时间按美国东部时间换算，只有日期时保留官网日期。配图从官网封面和正文图库中选取，去重后最多三张。机器人先发摘要，再依次发 QQ 原生图片，便于手机和电脑客户端查看。失败的图片会单独重试。[战争雷霆官方中文新闻](https://warthunder.com/zh/news) · [QQ 富媒体消息文档](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/rich-media.html)
+
+首次启动或从英文版切换到中文版时，会记录当前中文首页的文章，从之后的新文章开始推送。
 
 ## 安装依赖
 
@@ -14,31 +16,39 @@ python -m venv .venv
 
 ## 预览
 
-在项目根目录可预览当前最新的非置顶新闻。有 OpenAI API Key 时显示中文摘要，否则显示官网正文片段。预览不会发群消息或写入发送记录。
+在项目根目录可预览当前最新的非置顶新闻。预览会显示官网中文原文链接和选中的配图地址。有 OpenAI API Key 时显示中文摘要，否则显示官网正文片段。预览不会发群消息或写入发送记录。
 
 ```powershell
-.\.venv\Scripts\python.exe -X utf8 .\wt_news_bot.py --preview
+.\start.bat --preview
 ```
 
 ## 配置和启动
 
-1. 创建 QQ 官方机器人，将它添加到目标群，并允许它发送主动消息。复制配置模板，在本机填写机器人 AppID、ClientSecret 和 OpenAI API Key。也可用环境变量 `OPENAI_API_KEY` 提供 API Key。[QQ 开放平台](https://q.qq.com/)
+1. 创建 QQ 官方机器人。复制配置模板，在本机填写机器人 AppID、ClientSecret 和 OpenAI API Key。也可用环境变量 `OPENAI_API_KEY` 提供 API Key。[QQ 开放平台](https://q.qq.com/)
 
    ```powershell
-   Copy-Item .\news_bot.local.example.json .\news_bot.local.json
+   if (-not (Test-Path .\news_bot.local.json)) {
+       Copy-Item .\news_bot.local.example.json .\news_bot.local.json
+   }
    ```
 
-2. 将目标群的 `group_openid` 填入 `qq_group_openid`。可以从群 @ 机器人事件读取。也可以在机器人使用 WebSocket 接收群 @ 事件时运行以下命令，再按终端提示在目标群 @ 机器人。终端显示 OpenID 后，把它复制到本地配置。[群 @ 机器人事件文档](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_at_message_create.html)
+2. 双击 start.bat，或在 PowerShell 运行下面的命令，等窗口显示「QQ 群事件监听已连接」。机器人在启动窗口显示日志。关闭启动窗口或按 Ctrl+C 即可停止。之后把机器人添加到 QQ 群，并保持群内的主动消息通知开启。已经添加过的群，在机器人在线时 @ 它一次即可识别，或者移出后重新加入。QQ 通过进群、退群和群消息事件提供群标识。机器人只保存群 OpenID 和推送状态，并在重启后继续使用。[QQ 群事件文档](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/event-emit/payload.html)
 
    ```powershell
-   .\.venv\Scripts\python.exe -X utf8 .\wt_news_bot.py --find-group
+   Set-Location C:\Desktop\news_bot
+   .\start.bat
    ```
 
-3. 先发一条测试消息，再启动每小时检查。默认运行期间需保持电脑和脚本在线。也可在 Windows 任务计划程序里每小时用项目的 Python 运行脚本并传入 `--once`。
+3. 在 QQ 群从 @ 列表选中机器人，再输入 test 或 /test。机器人在线时会直接回复。输入 news 或 /news 可获取官网最新的非置顶中文新闻，包括日期、摘要、原文链接和可用配图。群内主动推送权限由群管理员单独开启。在另一个 PowerShell 窗口可查询已发现的群数。`--test-send` 会向所有当前启用的群各发送一条测试消息。
 
    ```powershell
-   .\.venv\Scripts\python.exe -X utf8 .\wt_news_bot.py --test-send
-   .\.venv\Scripts\python.exe -X utf8 .\wt_news_bot.py
+   Set-Location C:\Desktop\news_bot
+   .\start.bat --list-groups
+   .\start.bat --test-send
    ```
 
-本地配置文件已加入 Git 忽略规则。推送记录保存在 `data/wt_news_bot.sqlite3`。QQ 拒绝发送原文链接时，消息会带官网原标题和新闻编号。长时间离线后每轮最多补查五页新闻。如果 QQ 已收到消息但请求超时，下次重试可能造成重复。群聊实际发送权限和错误码见 [QQ 群消息文档](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_messages.post.html)。
+本地配置文件已加入 Git 忽略规则。推送记录保存在 `data/wt_news_bot.sqlite3`，群名单保存在 `data/qq_groups.sqlite3`。电脑和脚本需保持在线才能接收加入新群的事件。QQ 拒绝发送原文链接时，消息会带官网原标题和新闻编号。长时间离线后每轮最多补查五页新闻。如果 QQ 已收到消息但请求超时，下次重试可能造成重复。群聊实际发送权限和错误码见 [QQ 群消息文档](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_messages.post.html)。
+
+## 换电脑运行
+
+先关闭旧电脑的启动窗口，再私下复制最新项目文件和本地配置。要保留已登记的群与推送记录，一起复制 data/qq_groups.sqlite3 和 data/wt_news_bot.sqlite3。使用原机器人的 AppID 和 ClientSecret，在新电脑按上面的步骤创建 Python 环境、安装依赖并启动。如果 QQ 开放平台启用了 IP 白名单，添加新电脑所在网络的公网 IP。

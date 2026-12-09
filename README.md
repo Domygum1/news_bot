@@ -27,13 +27,15 @@
    .\start.bat
    ```
 
-3. 在 QQ 群从 @ 列表选中机器人，再输入 test 或 /test。机器人会回复「✅ 战争雷霆新闻机器人在线。」。群指令和定时推送都用普通群消息发送。输入 news 或 /news 可获取官网最新的非置顶中文新闻，包括日期、摘要、原文链接和可用配图。发 auto_update true 开启本群自动推送，发 auto_update false 关闭，也支持带 / 的写法。设置保存在本地，重启后继续生效。关闭本群自动推送后仍可用 news 和 test。群管理员需开启 QQ 的「机器人主动在群聊内发言」权限。在另一个 PowerShell 窗口可查询已发现的群数及已开启自动推送的群数。`--test-send` 会向所有已登记且可发消息的群各发送一条手动测试消息。
+3. 在 QQ 群从 @ 列表选中机器人，再输入 test 或 /test。机器人会回复「✅ 战争雷霆新闻机器人在线。」群指令和定时推送都用普通群消息发送。输入 news 或 /news 可获取官网最新的非置顶中文新闻，包括日期、摘要、原文链接和可用配图。群指令面板的 /auto_update_t 对应 true，开启本群自动推送。/auto_update_f 对应 false，关闭本群自动推送。也可以直接发送 /auto_update true 或 /auto_update false。设置保存在本地，重启后继续生效。关闭本群自动推送后仍可用 news 和 test。群管理员需开启 QQ 的「机器人主动在群聊内发言」权限。在另一个 PowerShell 窗口可查询已发现的群数及已开启自动推送的群数。`--test-send` 会向所有已登记且可发消息的群各发送一条手动测试消息。
 
    ```powershell
    Set-Location C:\Desktop\news_bot
    .\start.bat --list-groups
    .\start.bat --test-send
    ```
+
+给新的机器人配置完凭证后，运行 `.\start.bat --sync-commands` 即可向 QQ 注册群指令面板。现有面板会补齐缺少的指令，并保留已有条目。
 
 本地配置文件已加入 Git 忽略规则。新闻摘要、图片和推送记录保存在 `data/wt_news_bot.sqlite3`，群名单保存在 `data/qq_groups.sqlite3`。电脑和脚本需保持在线才能接收加入新群的事件。QQ 拒绝发送原文链接时，消息会带官网原标题和新闻编号。长时间离线后每轮最多补查五页新闻。如果 QQ 已收到消息但请求超时，下次重试可能造成重复。群聊实际发送权限和错误码见 [QQ 群消息文档](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_messages.post.html)。
 

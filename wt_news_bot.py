@@ -46,6 +46,17 @@ QQ_MENTION = re.compile(r"<(?:@[^<>]*|qqbot-at-(?:user|all)\b[^<>]*)>", re.IGNOR
 QQ_SEND_INTERVAL = 3.1
 NOT_A_GROUP_MEMBER = (40034101, 40054003)
 GROUP_OPENID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+AUTO_UPDATE_ALIASES = {
+    "auto_update_t": "auto_update true",
+    "auto_update_f": "auto_update false",
+}
+GROUP_COMMANDS = (
+    ("news", "查看最新战雷新闻"),
+    ("test", "测试机器人是否在线"),
+    ("auto_update", "参数 true 开启，false 关闭"),
+    ("auto_update_t", "true 开启本群自动推送"),
+    ("auto_update_f", "false 关闭本群自动推送"),
+)
 LOG = logging.getLogger("wt_news_bot")
 
 
@@ -307,6 +318,26 @@ class QQClient:
                 continue
             return self.result(response)
 
+    def sync_group_commands(self) -> None:
+        data = self.request("GET", "/v2/panels", params={"scope": "group", "limit": 20})
+        existing = next((record for record in data["records"] if record["target_type"] == "all"), None)
+        commands = [{"type": "command", "name": name, "desc": desc} for name, desc in GROUP_COMMANDS]
+        if existing is None:
+            self.request("POST", "/v2/panels", json={
+                "scope": "group",
+                "target_type": "all",
+                "panel": {"items": commands, "remark": "战争雷霆新闻机器人"},
+            })
+            return
+
+        panel = existing["panel"]
+        items = panel.get("items", [])
+        names = {item.get("name") for item in items if item.get("type") == "command"}
+        missing = [item for item in commands if item["name"] not in names]
+        if missing:
+            panel_id = quote(existing["panel_id"], safe="")
+            self.request("PUT", f"/v2/panels/{panel_id}", json={"panel": {**panel, "items": [*items, *missing]}})
+
     def post_group_message(self, group: str, payload: dict, *,
                            can_send: Callable[[], bool] | None = None) -> str:
         delay = self.last_message_at + QQ_SEND_INTERVAL - time.monotonic()
@@ -440,6 +471,7 @@ def group_command(event: dict) -> tuple[str, str, str] | None:
         return None
     content = re.sub(r"^(?:\s*<@!?[\w-]+>)+", "", data.get("content") or "")
     command = " ".join(content.casefold().split()).removeprefix("/")
+    command = AUTO_UPDATE_ALIASES.get(command, command)
     if command not in ("test", "news", "auto_update") and not command.startswith("auto_update "):
         return None
     group = data.get("group_openid")
@@ -481,7 +513,7 @@ def dispatch_group_command(qq: QQClient, groups: sqlite3.Connection, event: dict
         else:
             message = "本群自动新闻推送已开启。" if enabled else "本群自动新闻推送已关闭。可用 news 查看最新新闻。"
     else:
-        message = "用法：auto_update true 开启本群自动推送，auto_update false 关闭。"
+        message = "本群自动推送\n开启：/auto_update_t 或 /auto_update true\n关闭：/auto_update_f 或 /auto_update false"
 
     try:
         qq.send(group, message)
@@ -1016,6 +1048,7 @@ def main() -> int:
     modes.add_argument("--once", action="store_true", help="检查并推送一次后退出")
     modes.add_argument("--list-groups", action="store_true", help="显示当前已发现的推送群数量")
     modes.add_argument("--test-send", action="store_true", help="向已发现的推送群发送一条测试消息")
+    modes.add_argument("--sync-commands", action="store_true", help="在 QQ 注册或更新群指令面板")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:
@@ -1039,6 +1072,10 @@ def main() -> int:
                 return 0
 
             qq = QQClient(session, settings)
+            if args.sync_commands:
+                qq.sync_group_commands()
+                print("已同步 QQ 群指令面板。")
+                return 0
             with closing(open_groups()) as groups:
                 legacy_group = settings.get("qq_group_openid")
                 if legacy_group:

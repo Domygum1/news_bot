@@ -4,15 +4,9 @@
 
 首次启动或从英文版切换到中文版时，会记录当前中文首页的文章，从之后的新文章开始推送。
 
-## 安装依赖
+## 一键配置
 
-在 Windows PowerShell 进入项目目录，使用 Python 3.12 或更高版本创建独立环境。
-
-```powershell
-Set-Location C:\Desktop\news_bot
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r .\requirements.txt
-```
+在 Windows 上安装 Python 3.12 或更高版本后，双击 setup.bat。程序会创建本地 Python 环境、安装依赖，并依次询问 QQ 机器人的 AppID、ClientSecret 和 OpenAI API Key。重新配置时可回车保留原值，密钥输入时不显示。QQ 和 OpenAI 验证只查询访问权限。完成后双击 start.bat 启动。[Python 下载](https://www.python.org/downloads/windows/) · [QQ 开放平台](https://q.qq.com/) · [OpenAI API Key](https://platform.openai.com/api-keys)
 
 ## 预览
 
@@ -24,13 +18,7 @@ python -m venv .venv
 
 ## 配置和启动
 
-1. 创建 QQ 官方机器人。复制配置模板，在本机填写机器人 AppID、ClientSecret 和 OpenAI API Key。也可用环境变量 `OPENAI_API_KEY` 提供 API Key。[QQ 开放平台](https://q.qq.com/)
-
-   ```powershell
-   if (-not (Test-Path .\news_bot.local.json)) {
-       Copy-Item .\news_bot.local.example.json .\news_bot.local.json
-   }
-   ```
+1. 创建 QQ 官方机器人，使用 setup.bat 保存凭证到本地配置文件。也可通过环境变量 OPENAI_API_KEY 提供 OpenAI Key。[QQ 开放平台](https://q.qq.com/)
 
 2. 双击 start.bat，或在 PowerShell 运行下面的命令，等窗口显示「QQ 群事件监听已连接」。机器人在启动窗口显示日志。关闭启动窗口或按 Ctrl+C 即可停止。之后把机器人添加到 QQ 群。每个群的自动推送默认关闭，已有群也需要手动开启一次。已经添加过的群，在机器人在线时 @ 它一次即可识别，或者移出后重新加入。QQ 通过进群、退群和群消息事件提供群标识。机器人只保存群 OpenID 和推送状态，并在重启后继续使用。[QQ 群事件文档](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/event-emit/payload.html)
 
@@ -51,4 +39,4 @@ python -m venv .venv
 
 ## 换电脑运行
 
-先关闭旧电脑的启动窗口，再私下复制最新项目文件和本地配置。要保留已登记的群与推送记录，一起复制 data/qq_groups.sqlite3 和 data/wt_news_bot.sqlite3。使用原机器人的 AppID 和 ClientSecret，在新电脑按上面的步骤创建 Python 环境、安装依赖并启动。如果 QQ 开放平台启用了 IP 白名单，添加新电脑所在网络的公网 IP。
+先关闭旧电脑的启动窗口，再私下复制最新项目文件和本地配置。要保留已登记的群与推送记录，一起复制 data/qq_groups.sqlite3 和 data/wt_news_bot.sqlite3。使用原机器人的 AppID 和 ClientSecret，在新电脑运行 setup.bat 配置环境，然后双击 start.bat。如果 QQ 开放平台启用了 IP 白名单，添加新电脑所在网络的公网 IP。

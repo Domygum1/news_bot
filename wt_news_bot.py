@@ -470,7 +470,7 @@ def dispatch_group_command(qq: QQClient, groups: sqlite3.Connection, event: dict
     if name == "news":
         return
     if name == "test":
-        message = "在线"
+        message = "✅ 战争雷霆新闻机器人在线。"
     elif name in ("auto_update true", "auto_update false"):
         enabled = name == "auto_update true"
         try:
